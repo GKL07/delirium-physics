@@ -97,6 +97,9 @@ namespace Delirium
         /// <summary>Moves part i's joint limits on by `rot` (quaternion xyzw: a turn of the part in its parent's frame), so they are centred on a stance the body wasn't built for (Build::turn_limit). Agents made from the build afterwards use it.</summary>
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int nm_build_turn_limit(IntPtr b, int i, float[] rot);
+        /// <summary>Scales part `i`'s joint range-of-motion limits by `scale` (`&lt; 1` tightens joints, `&gt; 1` loosens; `i &lt; 0` scales all non-root parts). Agents made from the build afterwards use it.</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_build_scale_limits(IntPtr b, int i, float scale);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int nm_build_part_frame(IntPtr b, int i, float[] pos, float[] rot);
         /// <summary>Gives the agent its own random numbers for hit tasks (shots, flinches), so its reactions repeat whatever other agents do on other threads. seed 0 goes back to the shared ones.</summary>
@@ -233,6 +236,21 @@ namespace Delirium
         public static extern int nm_agent_set_strength(IntPtr a, float strength);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern float nm_agent_get_strength(IntPtr a);
+        /// <summary>Scales every muscle's damping on this agent (1 = default; &gt;1 reduces springy overshoot/wobble for heavier human feel).</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_damping(IntPtr a, float damping);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern float nm_agent_get_damping(IntPtr a);
+        /// <summary>Sets passive viscous joint damping (1/s, 0 = off, typical 4..12) applied to relative joint spin in both LEAD and FOLLOW modes, even when muscles are relaxed or limp.</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_passive_damping(IntPtr a, float damping);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern float nm_agent_get_passive_damping(IntPtr a);
+        /// <summary>Sets contact elasticity/restitution for this agent's body parts in LEAD mode (default 0.4; lower values like 0.08..0.15 reduce rubbery bounce on impact).</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_restitution(IntPtr a, float restitution);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern float nm_agent_get_restitution(IntPtr a);
         /// <summary>When on (1), queued impulses follow a part moved by `nm_agent_set_part_state[s]` instead of levering around its old position.</summary>
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int nm_set_carry_pushes(int on);

@@ -88,6 +88,8 @@ pub struct PartDef {
     pub grown: f32,
     // rotation applied to this joint's parent frame by `Build::turn_limit`, forwarded into `nmrs::joints` too
     pub limit_turn: Quat,
+    // scale applied to this joint's range of motion by `Build::scale_limits`, forwarded into `nmrs::joints` too
+    pub limit_scale: f32,
     // test bodies only: this joint's limit with its own frames (e.g. another game's ragdoll), used in place of the
     // character's limits; the muscles keep the character's joint frame
     pub body_limit: Option<Limit>,
@@ -127,7 +129,7 @@ impl Build {
                 None if w[22] == "c" => Limit::Cone { swing: f(23), twist: f(24) },
                 None => Limit::Hinge { axis: v(23), lo: f(26), hi: f(27), twist: f(28) },
             };
-            parts.push(PartDef { size: 1.0, heft: 1.0, grown: 1.0, limit_turn: Quat::IDENTITY, body_limit: None, bone: parts.len(), parent: w[1].parse::<i32>().ok().filter(|&j| j >= 0).map(|j| j as usize), mass: f(2), radius: f(3), half: f(4),
+            parts.push(PartDef { size: 1.0, heft: 1.0, grown: 1.0, limit_turn: Quat::IDENTITY, limit_scale: 1.0, body_limit: None, bone: parts.len(), parent: w[1].parse::<i32>().ok().filter(|&j| j >= 0).map(|j| j as usize), mass: f(2), radius: f(3), half: f(4),
                                  offset: Transform::from_translation(v(5)).with_rotation(q(8)), rest: q(12), anchor_parent: v(16), anchor: v(19),
                                  limit, lower: w[29] == "1", reach: w[30] == "1", name: w[0].to_string(),
                                  bind: w.iter().position(|&t| t == "B").map_or(q(34), |k| q(k + 1)), boxed: (w.get(38) == Some(&"b")).then(|| v(39)),
@@ -282,6 +284,46 @@ impl Build {
         true
     }
 
+    /// Scales part `k`'s joint range-of-motion limits by `scale` (`< 1` tightens, `> 1` loosens). False for the root.
+    pub fn scale_limits(&mut self, k: usize, scale: f32) -> bool {
+        let Some(p) = self.parts.get_mut(k).filter(|p| p.parent.is_some()) else { return false };
+        let scale_hinge = |lo: &mut f32, hi: &mut f32| {
+            if *lo <= 0.0 && *hi >= 0.0 {
+                *lo *= scale;
+                *hi *= scale;
+            } else {
+                let mid = (*lo + *hi) * 0.5;
+                let half = (*hi - *lo) * 0.5 * scale;
+                (*lo, *hi) = (mid - half, mid + half);
+            }
+        };
+        match &mut p.limit {
+            Limit::Bone { lean, twist, .. } => {
+                lean[0] *= scale;
+                lean[1] *= scale;
+                if *twist < f32::MAX {
+                    *twist *= scale;
+                }
+            }
+            Limit::Cone { swing, twist } => {
+                *swing *= scale;
+                if *twist < f32::MAX {
+                    *twist *= scale;
+                }
+            }
+            Limit::BoneHinge { lo, hi, .. } => scale_hinge(lo, hi),
+            Limit::Hinge { lo, hi, twist, .. } => {
+                scale_hinge(lo, hi);
+                if *twist < f32::MAX {
+                    *twist *= scale;
+                }
+            }
+            Limit::Locked => {}
+        }
+        p.limit_scale *= scale;
+        true
+    }
+
     pub fn scaled(&self, frames: &[Transform], len: &[f32], m: f32) -> (Build, Vec<Transform>) {
         let pivot = |k: usize| self.parts[k].parent.map_or(frames[k].translation, |_| frames[k].translation + frames[k].rotation * self.parts[k].anchor);
         let mut joints = vec![frames[0].translation; self.parts.len()];
@@ -323,7 +365,7 @@ impl Build {
             let limit = parent.map_or(Limit::Locked, |q| Limit::from_bone(bone.flags, bone.rot_min, bone.rot_max,
                 frames[q].rotation.inverse() * bind[p.bone].rotation, f.rotation.inverse() * bind[p.bone].rotation));
             let (radius, half) = if p.kind == 3 { (p.extent.iter().copied().fold(f32::MAX, f32::min), 0.0) } else { (p.radius, p.half) };
-            PartDef { size: 1.0, heft: 1.0, grown: 1.0, limit_turn: Quat::IDENTITY, body_limit: None, bone: p.bone, parent, mass: p.mass, radius, half,
+            PartDef { size: 1.0, heft: 1.0, grown: 1.0, limit_turn: Quat::IDENTITY, limit_scale: 1.0, body_limit: None, bone: p.bone, parent, mass: p.mass, radius, half,
                       offset: Transform::from_matrix(bind[p.bone].to_matrix().inverse() * f.to_matrix()),
                       rest, anchor_parent, anchor: f.rotation.inverse() * (joint - f.translation), limit,
                       lower: i == pelvis || ["Thigh", "Calf", "Foot"].iter().any(|l| name.ends_with(l)),
@@ -986,6 +1028,8 @@ pub struct Ragdoll {
     pub bound_off: Vec3,
     rejuv: u32,
     mwc: (u32, u32),
+    pub passive_damping: f32,
+    pub elasticity: f32,
 }
 
 fn turn(r: &[Vec3; 3]) -> Mat3 {
@@ -1058,7 +1102,7 @@ impl Ragdoll {
         }
         Ragdoll { nm: build.nm, pins: vec![None; n], cons: vec![(None, None); n], grips: vec![], snapped: vec![], gone: 0, grip_rows: vec![], touch: vec![0; n], contact_off: 0, hit: vec![None; n], host_touch: vec![0; n], host_touch_set: false, contact: crate::bump::ContactRecord::new(), ob_hits: vec![], held: vec![vec![]; n], stage_vel: vec![], stage_lt: vec![], stage_lim: vec![], stiff: vec![], bodies, order, mode: 1, still: [SLEEP_STOP - 2, SLEEP_SLEEP - 2],
                   sleep_tol: [SLEEP_V2, SLEEP_W2, SLEEP_MEAN2], asleep: false, age: 0.0, fresh: false, pending: vec![], pairs: vec![], seen: vec![], coll: vec![], held_pairs: vec![], held_car: vec![], prep_twist: vec![], rigid: None, inertia: None, inst: None, out: vec![(Vec3::ZERO, Vec3::ZERO); n], joint_torque: vec![Vec3::ZERO; n], joint_accel: vec![Vec3::ZERO; n], ext_torque: vec![Vec3::ZERO; n], armature: vec![0.0; n], o, bound_off: Vec3::ZERO,
-                  rejuv: 0, mwc: (1, 0) }
+                  rejuv: 0, mwc: (1, 0), passive_damping: 0.0, elasticity: PART_ELASTICITY }
     }
 
     pub fn set_body(&mut self, k: usize, x: Vec3, q: Quat, v: Vec3, w: Vec3) {
@@ -1435,6 +1479,48 @@ impl Ragdoll {
         }
     }
 
+    fn passive_damping(&self, artic: &Artic, joints: &[Option<Joint>], drive: &Drive, h: f32, lt: &mut [V6], out: &mut [Vec3]) {
+        if self.passive_damping <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let b = &self.bodies;
+        let decay = 1.0 - (-self.passive_damping * h).exp();
+        let rate = decay / h.max(1e-4);
+        for (i, j) in joints.iter().enumerate() {
+            let Some(j) = *j else { continue };
+            if self.gone >> i & 1 != 0 {
+                continue;
+            }
+            let w_rel = b[i].w - b[j.parent].w;
+            if w_rel.length_squared() < 1e-8 {
+                continue;
+            }
+            let cap = drive.rigid.get(i).map_or(40.0, |r| r.max[0].max(r.max[1]).max(25.0) * 0.5);
+            let t = match j.kind {
+                Kind::Hinge { .. } => {
+                    let n = crate::rigid::hinge_axis(&j.jc, &b[i].link());
+                    let w = w_rel.dot(n);
+                    let k = n.as_dvec3().dot(answer(artic, i, n.as_dvec3())) as f32;
+                    if k > 1e-12 { n * (-(w * rate) / k).clamp(-cap, cap) } else { Vec3::ZERO }
+                }
+                Kind::Ball { .. } => {
+                    let world = -w_rel * rate;
+                    let cols = [DVec3::X, DVec3::Y, DVec3::Z].map(|e| answer(artic, i, e));
+                    let m = DMat3::from_cols(cols[0], cols[1], cols[2]);
+                    if m.determinant().abs() > 1e-12 {
+                        (m.inverse() * world.as_dvec3()).as_vec3().clamp_length_max(cap)
+                    } else {
+                        Vec3::ZERO
+                    }
+                }
+            };
+            if t != Vec3::ZERO && t.is_finite() {
+                pair(joints, i, t.as_dvec3(), lt);
+                out[i] += t;
+            }
+        }
+    }
+
     fn limits(&self, artic: &Artic, joints: &[Option<Joint>], h: f32, lt: &mut [V6]) {
         let b = &self.bodies;
         for (k, j) in joints.iter().enumerate() {
@@ -1784,7 +1870,7 @@ impl Ragdoll {
                 let row = surface_row(r.m);
                 self.touch[i] |= 0x20;
                 add(at + o, r.n, -r.gap, -1);
-                hits.push((i, at, r.n, r.gap, (part_friction(p) * row[0]).max(0.0), Vec3::ZERO, (PART_ELASTICITY * row[1]).min(1.0), Some((i, k))));
+                hits.push((i, at, r.n, r.gap, (part_friction(p) * row[0]).max(0.0), Vec3::ZERO, (self.elasticity * row[1]).min(1.0), Some((i, k))));
             }
             let a_last = (last, self.seen.get(i).map_or(tm, |s| s.1));
             for ob in obstacles.iter().filter(|ob| !ob.parts.is_empty()) {
@@ -1814,7 +1900,7 @@ impl Ragdoll {
                         self.touch[i] |= 0x20;
                         add(at + o, r.n, -r.gap, ob.id);
                         hit_ob.push((hits.len(), ob.id, at + o, r.n));
-                        hits.push((i, at, r.n, r.gap, part_friction(p) * CAR_FRICTION, ob.vel_at(on + o), PART_ELASTICITY * ELASTICITY, Some((car_base + s, k))));
+                        hits.push((i, at, r.n, r.gap, part_friction(p) * CAR_FRICTION, ob.vel_at(on + o), self.elasticity * ELASTICITY, Some((car_base + s, k))));
                     }
                 }
             }
@@ -1845,7 +1931,7 @@ impl Ragdoll {
                     hit_ob.push((hits.len(), ob.id, q.a + o, q.n));
                 }
                 let fric = if is_wall { 1.0 } else { CAR_FRICTION };
-                hits.push((i, q.a, q.n, q.dist, part_friction(p) * fric, ob.vel_at(q.b + o), PART_ELASTICITY * ELASTICITY, None));
+                hits.push((i, q.a, q.n, q.dist, part_friction(p) * fric, ob.vel_at(q.b + o), self.elasticity * ELASTICITY, None));
             }
             if acc.2 > 0.0 {
                 self.hit[i] = Some((acc.0 / acc.2, (acc.1 / acc.2).normalize_or_zero(), acc.3));
@@ -1864,7 +1950,7 @@ impl Ragdoll {
                     let dist2 = gap.length_squared();
                     if dist2 < room * room && dist2 > 1e-10 {
                         let dist = dist2.sqrt();
-                        hits.push((i, here, gap / dist, (dist - room) * if doll { 0.5 } else { 1.0 }, part_friction(p) * 0.75, ov, PART_ELASTICITY * PART_ELASTICITY, None));
+                        hits.push((i, here, gap / dist, (dist - room) * if doll { 0.5 } else { 1.0 }, part_friction(p) * 0.75, ov, self.elasticity * self.elasticity, None));
                     }
                 }
             }
@@ -1893,7 +1979,7 @@ impl Ragdoll {
                     }
                     r
                 };
-                let e = (PART_ELASTICITY * PART_ELASTICITY) as f64;
+                let e = (self.elasticity * self.elasticity) as f64;
                 let j = frame(n).map(pair);
                 let to = DVec3::new((-over.max(0.0) / h) as f64 - fv(&j[0]) / (1.0 + e), -fv(&j[1]), -fv(&j[2]));
                 blocks.push(Block { scale: elastic(e), ..Block::new(artic, j, to, (part_friction(&build.parts[a]) * part_friction(&build.parts[c])) as f64, Some((n_links + pi, x)), r.imp, true) });
@@ -2221,6 +2307,7 @@ impl Ragdoll {
         let mut jt = vec![Vec3::ZERO; self.bodies.len()];
         self.muscles(&artic, &joints, &drive, h, &mut lt, &mut jt);
         self.soft_limits(&artic, &joints, &drive, &mut lt, &mut jt);
+        self.passive_damping(&artic, &joints, &drive, h, &mut lt, &mut jt);
         for (k, b) in self.bodies.iter().enumerate() {
             let gone = self.gone >> k & 1 != 0;
             let f = (fall + Vec3::Z * GRAVITY) * b.m + if gone { Vec3::ZERO } else { drive.force.get(k).copied().unwrap_or(Vec3::ZERO) };
@@ -2334,6 +2421,7 @@ impl Ragdoll {
         let mut jt = vec![Vec3::ZERO; self.bodies.len()];
         self.muscles(&artic, &joints, &drive, h, &mut lt, &mut jt);
         self.soft_limits(&artic, &joints, &drive, &mut lt, &mut jt);
+        self.passive_damping(&artic, &joints, &drive, h, &mut lt, &mut jt);
         for (k, b) in self.bodies.iter().enumerate() {
             let f = (fall + Vec3::Z * GRAVITY) * b.m + drive.force.get(k).filter(|_| self.gone >> k & 1 == 0).copied().unwrap_or(Vec3::ZERO);
             let ext = drive.torque.get(k).filter(|_| self.gone >> k & 1 == 0).copied().unwrap_or(Vec3::ZERO);
@@ -2647,7 +2735,7 @@ impl Ragdoll {
                             let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
                             let k3 = DMat3::from_cols_array_2d(&std::array::from_fn(|p| std::array::from_fn(|q| dot(&ra[q].0, &ra[p].1) + dot(&rc[q].0, &rc[p].1))));
                             let fv = |t: usize| dot(&ra[t].0, &si.free) + dot(&rc[t].0, &sk.free);
-                            let e = (PART_ELASTICITY * PART_ELASTICITY) as f64;
+                            let e = (di.elasticity * dk.elasticity) as f64;
                             let to = DVec3::new((-over.max(0.0) / si.h) as f64 - fv(0) / (1.0 + e), -fv(1), -fv(2));
                             let both = |t: usize, m: bool| -> Vec<f64> { let (x, y) = if m { (&ra[t].1, &rc[t].1) } else { (&ra[t].0, &rc[t].0) }; x.iter().chain(y).copied().collect() };
                             let b = Block { scale: elastic(e), ..Block::with(std::array::from_fn(|t| both(t, false)), std::array::from_fn(|t| both(t, true)), k3, to,

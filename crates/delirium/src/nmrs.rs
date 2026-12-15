@@ -84,14 +84,29 @@ pub fn joints(build: &Build, asset: &[nm_asset::Joint]) -> Option<Vec<JointDef>>
             (build.parts[child].limit_turn * (zero[parent].inverse() * frame)).normalize(),
             (zero[child].inverse() * frame).normalize(),
         );
-        let (rage_parent, rage_child) = rage_frames(j.three, &j.limits, in_parent, in_child);
+        let s = build.parts[child].limit_scale;
+        let limits = if (s - 1.0).abs() > 1e-6 {
+            std::array::from_fn(|k| {
+                let (lo, hi) = j.limits[k];
+                if !j.three && k == 0 && lo <= 0.0 && hi >= 0.0 {
+                    (lo * s, hi * s)
+                } else {
+                    let mid = (lo + hi) * 0.5;
+                    let half = (hi - lo) * 0.5 * s;
+                    (mid - half, mid + half)
+                }
+            })
+        } else {
+            j.limits
+        };
+        let (rage_parent, rage_child) = rage_frames(j.three, &limits, in_parent, in_child);
         let (lp, lc) = (crate::nmdbm::rage_link(build.nm, parent).inverse(), crate::nmdbm::rage_link(build.nm, child).inverse());
         let rows = |q: Quat| { let m = Mat3::from_quat(q.normalize()); [m.row(0), m.row(1), m.row(2)] };
-        let (pm, cm) = if j.three { rage_rows(&j.limits, rows(lp * in_parent), rows(lc * in_child)) } else { (rows(lp * rage_parent), rows(lc * rage_child)) };
+        let (pm, cm) = if j.three { rage_rows(&limits, rows(lp * in_parent), rows(lc * in_child)) } else { (rows(lp * rage_parent), rows(lc * rage_child)) };
         let rigid = crate::rigid::JointConst { pm, pa: lp * build.parts[child].anchor_parent, ca: lc * build.parts[child].anchor, cm };
         Some(JointDef {
             parent, child, three: j.three, in_parent, in_child, rage_parent, rage_child,
-            limits: j.limits, flip: j.flip,
+            limits, flip: j.flip,
             muscle_stiffness: j.muscle_stiffness, damping: j.damping, strength: j.strength, max_torque: j.max_torque,
             rigid: Some(rigid),
         })
@@ -677,13 +692,14 @@ impl Character {
         m
     }
 
-    pub fn rigid(&self, dt: f32, k: f32, most: f32) -> Vec<Rigid> {
+    pub fn rigid(&self, dt: f32, k: f32, most: f32, damp_scale: f32) -> Vec<Rigid> {
         let mut out = vec![Rigid::default(); self.joints.len() + 1];
+        let max_blend = if damp_scale > 1.0 { 0.98 } else { 1.0 };
         for (i, (j, e)) in self.joints.iter().zip(&self.eff).enumerate() {
             let well = 1.0 - e.injury;
-            let (strength, damping) = (e.strength * well * k, (e.damping * well * k).max(MIN_DAMPING));
+            let (strength, damping) = (e.strength * well * k, (e.damping * well * k * damp_scale).max(MIN_DAMPING * damp_scale));
             let x = damping.fma(8.0, strength) * e.muscle_stiffness * dt * 0.5;
-            let blend = (6.0 * dt).max(x / (x + 1.0)).clamp(0.0, 1.0);
+            let blend = (6.0 * dt).max(x / (x + 1.0)).clamp(0.0, max_blend);
             let target = if j.three { targets(j, e) } else { [e.desired[0], 0.0, 0.0] };
             let soft = std::array::from_fn(|k| {
                 let (l, f) = (e.soft[k], j.three && j.flip[k]);

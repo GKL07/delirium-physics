@@ -77,6 +77,8 @@ NM_API NmBuild* nm_build_fit(const NmBuild* build, const float* joints);
 NM_API NmBuild* nm_build_remap(const NmBuild* build, const float* joints, const float* rots, uint32_t align);
 /* Moves part i's joint limits on by `rot` (quaternion xyzw: a turn of the part in its parent's frame), so they are centred on a stance the body wasn't built for (Build::turn_limit). Agents made from the build afterwards use it. */
 NM_API int32_t nm_build_turn_limit(NmBuild* b, int32_t i, const float* rot);
+/* Scales part `i`'s joint range-of-motion limits by `scale` (`< 1` tightens joints, `> 1` loosens; `i < 0` scales all non-root parts). Agents made from the build afterwards use it. */
+NM_API int32_t nm_build_scale_limits(NmBuild* b, int32_t i, float scale);
 NM_API int32_t nm_build_part_frame(const NmBuild* b, int32_t i, float* pos, float* rot);
 /* Gives the agent its own random numbers for hit tasks (shots, flinches), so its reactions repeat whatever other agents do on other threads. seed 0 goes back to the shared ones. */
 NM_API int32_t nm_agent_seed_tasks(NmAgent* a, uint32_t seed);
@@ -152,6 +154,15 @@ NM_API int32_t nm_msg_send_text(NmAgent* a, const NmWorld* w, const char* line);
 /* Scales every muscle's strength on this agent (1 = default; >1 for heavy/armored/boss NPCs, <1 for weak ones). */
 NM_API int32_t nm_agent_set_strength(NmAgent* a, float strength);
 NM_API float nm_agent_get_strength(const NmAgent* a);
+/* Scales every muscle's damping on this agent (1 = default; >1 reduces springy overshoot/wobble for heavier human feel). */
+NM_API int32_t nm_agent_set_damping(NmAgent* a, float damping);
+NM_API float nm_agent_get_damping(const NmAgent* a);
+/* Sets passive viscous joint damping (1/s, 0 = off, typical 4..12) applied to relative joint spin in both LEAD and FOLLOW modes, even when muscles are relaxed or limp. */
+NM_API int32_t nm_agent_set_passive_damping(NmAgent* a, float damping);
+NM_API float nm_agent_get_passive_damping(const NmAgent* a);
+/* Sets contact elasticity/restitution for this agent's body parts in LEAD mode (default 0.4; lower values like 0.08..0.15 reduce rubbery bounce on impact). */
+NM_API int32_t nm_agent_set_restitution(NmAgent* a, float restitution);
+NM_API float nm_agent_get_restitution(const NmAgent* a);
 /* When on (1), queued impulses follow a part moved by `nm_agent_set_part_state[s]` instead of levering around its old position. */
 NM_API int32_t nm_set_carry_pushes(int32_t on);
 NM_API int32_t nm_agent_is_high_falling(const NmAgent* a);

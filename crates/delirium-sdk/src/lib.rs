@@ -511,6 +511,25 @@ pub unsafe extern "C" fn nm_build_turn_limit(b: *mut NmBuild, i: i32, rot: *cons
     0
 }
 
+/// Scales part `i`'s joint range-of-motion limits by `scale` (`< 1` tightens joints, `> 1` loosens; `i < 0` scales all non-root parts). Agents made from the build afterwards use it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_build_scale_limits(b: *mut NmBuild, i: i32, scale: f32) -> i32 {
+    let Some(b) = (unsafe { b.as_mut() }) else { return fail(NM_E_ARG, "null build") };
+    if !(scale.is_finite() && scale > 0.0 && scale <= 2.0) {
+        return fail(NM_E_ARG, "nm_build_scale_limits: scale must be finite in (0, 2]");
+    }
+    if i < 0 {
+        for k in 1..b.build.parts.len() {
+            b.build.scale_limits(k, scale);
+        }
+        return 0;
+    }
+    if !b.build.scale_limits(i as usize, scale) {
+        return fail(NM_E_ARG, "nm_build_scale_limits: no such part, or the root (no joint)");
+    }
+    0
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nm_build_part_frame(b: *const NmBuild, i: i32, pos: *mut f32, rot: *mut f32) -> i32 {
     let Some(f) = (unsafe { b.as_ref() }).and_then(|b| b.frames.get(i as usize)) else { return fail(NM_E_ARG, "no such part") };
@@ -1293,6 +1312,54 @@ pub unsafe extern "C" fn nm_agent_get_strength(a: *const NmAgent) -> f32 {
     unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.strength)
 }
 
+/// Scales every muscle's damping on this agent (1 = default; >1 reduces springy overshoot/wobble for heavier human feel).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_damping(a: *mut NmAgent, damping: f32) -> i32 {
+    let a = agent!(a);
+    if !(damping.is_finite() && damping > 0.0 && damping <= 5.0) {
+        return fail(NM_E_ARG, "damping must be finite in (0, 5]");
+    }
+    a.agent.damping = damping;
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_get_damping(a: *const NmAgent) -> f32 {
+    unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.damping)
+}
+
+/// Sets passive viscous joint damping (1/s, 0 = off, typical 4..12) applied to relative joint spin in both LEAD and FOLLOW modes, even when muscles are relaxed or limp.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_passive_damping(a: *mut NmAgent, damping: f32) -> i32 {
+    let a = agent!(a);
+    if !(damping.is_finite() && damping >= 0.0 && damping <= 40.0) {
+        return fail(NM_E_ARG, "passive damping must be finite in [0, 40]");
+    }
+    a.agent.doll.passive_damping = damping;
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_get_passive_damping(a: *const NmAgent) -> f32 {
+    unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.doll.passive_damping)
+}
+
+/// Sets contact elasticity/restitution for this agent's body parts in LEAD mode (default 0.4; lower values like 0.08..0.15 reduce rubbery bounce on impact).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_restitution(a: *mut NmAgent, restitution: f32) -> i32 {
+    let a = agent!(a);
+    if !(restitution.is_finite() && restitution >= 0.0 && restitution <= 1.0) {
+        return fail(NM_E_ARG, "restitution must be finite in [0, 1]");
+    }
+    a.agent.doll.elasticity = restitution;
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_get_restitution(a: *const NmAgent) -> f32 {
+    unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.doll.elasticity)
+}
+
 /// When on (1), queued impulses follow a part moved by `nm_agent_set_part_state[s]` instead of levering around its old position.
 #[unsafe(no_mangle)]
 pub extern "C" fn nm_set_carry_pushes(on: i32) -> i32 {
@@ -1488,4 +1555,81 @@ pub fn agent_core(a: &NmAgent) -> &Agent {
 pub fn helper_observe(a: &NmAgent, w: &NmWorld) -> [f32; helper::OBS] {
     let st = a.helper.as_ref().map_or_else(helper::State::default, |h| h.1);
     helper::observe(&a.agent, &w.col, &st)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::character::{nm_build_from_character, nm_init_character_file};
+    use std::ffi::CString;
+
+    #[test]
+    fn damping_restitution_and_limit_scale_apis() {
+        let path = "/home/antigravity/delirium-vr-fixed/plugin/data/skyrim_character.json";
+        let Ok(json) = std::fs::read_to_string(path) else { return };
+        let cpath = CString::new(path).unwrap();
+        let cjson = CString::new(json).unwrap();
+        unsafe {
+            assert!(nm_init_character_file(cpath.as_ptr()) >= 0);
+            let b = nm_build_from_character(cjson.as_ptr());
+            assert!(!b.is_null());
+
+            // Scale limits validation and tightening
+            assert_eq!(nm_build_scale_limits(b, 0, 0.85), NM_E_ARG);
+            assert_eq!(nm_build_scale_limits(b, 1, 0.0), NM_E_ARG);
+            assert_eq!(nm_build_scale_limits(b, -1, 0.9), 0);
+
+            let pos = [0.0f32; 3];
+            let a = nm_agent_create(b, pos.as_ptr(), 0.0, 0.3);
+            let w = nm_world_create();
+            nm_world_add_floor(w, 0.0, 0.0, 0.0, 50.0);
+
+            // Defaults preserve legacy behaviour
+            assert!((nm_agent_get_damping(a) - 1.0).abs() < 1e-6);
+            assert!((nm_agent_get_passive_damping(a) - 0.0).abs() < 1e-6);
+            assert!((nm_agent_get_restitution(a) - 0.4).abs() < 1e-6);
+
+            // Reject invalid args
+            assert_eq!(nm_agent_set_damping(a, 0.0), NM_E_ARG);
+            assert_eq!(nm_agent_set_passive_damping(a, -1.0), NM_E_ARG);
+            assert_eq!(nm_agent_set_restitution(a, 1.5), NM_E_ARG);
+
+            // Set human-like damping & restitution
+            assert_eq!(nm_agent_set_damping(a, 1.45), 0);
+            assert_eq!(nm_agent_set_passive_damping(a, 6.0), 0);
+            assert_eq!(nm_agent_set_restitution(a, 0.10), 0);
+            assert!((nm_agent_get_damping(a) - 1.45).abs() < 1e-6);
+            assert!((nm_agent_get_passive_damping(a) - 6.0).abs() < 1e-6);
+            assert!((nm_agent_get_restitution(a) - 0.10).abs() < 1e-6);
+
+            // Verify passive damping damps relative joint angular velocity in FOLLOW mode
+            assert_eq!(nm_agent_set_mode(a, NM_MODE_FOLLOW), 0);
+            for i in 0..21i32 {
+                let mut p = [0.0f32; 3];
+                let mut q = [0.0f32; 4];
+                nm_agent_get_part_transform(a, i, p.as_mut_ptr(), q.as_mut_ptr());
+                let v0 = [0.0f32; 3];
+                let w0 = if i == 14 { [0.0f32, 0.0, 8.0] } else { [0.0f32; 3] };
+                nm_agent_set_part_state(a, i, p.as_ptr(), q.as_ptr(), v0.as_ptr(), w0.as_ptr());
+            }
+            assert_eq!(nm_agent_step(a, w, 1.0 / 60.0), 0);
+            let mut acc = [0.0f32; 21 * 3];
+            assert_eq!(nm_agent_get_joint_accels(a, acc.as_mut_ptr(), 21), 21);
+            assert!(acc.iter().all(|x| x.is_finite()));
+            assert!(acc[14 * 3 + 2] < -1.0, "expected negative damping accel on spinning limb, got {}", acc[14 * 3 + 2]);
+
+            // Verify LEAD mode steps cleanly with damping + passive damping + low restitution
+            assert_eq!(nm_agent_set_mode(a, NM_MODE_LEAD), 0);
+            for _ in 0..10 {
+                assert_eq!(nm_agent_step(a, w, 1.0 / 60.0), 0);
+            }
+            let mut out = [0.0f32; 21 * 7];
+            assert_eq!(nm_agent_get_part_transforms(a, out.as_mut_ptr(), 21), 21);
+            assert!(out.iter().all(|x| x.is_finite()));
+
+            nm_agent_destroy(a);
+            nm_world_destroy(w);
+            nm_build_destroy(b);
+        }
+    }
 }
