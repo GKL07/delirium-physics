@@ -557,23 +557,29 @@ fn foot_placement_on(p: &Params, s: &Snap, f: &mut Feet, world: Option<&Collisio
     if let Some(w) = world.filter(|_| p.contact[i]) {
         // Measure terrain rise strictly along true world vertical `p.gup` (not lean-tilted `p.up`),
         // so leanInDirection on a flat floor never looks like a slope (strict bit-identical flat parity).
+        // Only lift for real walkable stairs/ramps (normal.z > 0.72 and rise <= 0.24 m) so stumbling
+        // NPCs trip over crates/boxes/stalls instead of vaulting 0.35 m up onto them.
         let gup = p.gup;
         let g_z = sdot(gup, g, b"zyx");
-        let top_z = g_z.max(sdot(gup, fp, b"zyx")) + 0.45 * sc;
-        let ray = 0.90 * sc;
+        let top_z = g_z.max(sdot(gup, fp, b"zyx")) + 0.30 * sc;
+        let ray = 0.75 * sc;
+        let max_step = 0.24 * sc;
         let mut peak_z = g_z;
         for pt in [(fp + t1) * 0.5, t1] {
             let start = sat(pt, gup, top_z, b"zyx");
-            if let Some((at, _)) = w.segment(start, start - gup * ray) {
-                peak_z = peak_z.max(sdot(gup, at, b"zyx") + 0.03 * sc);
+            if let Some((at, n)) = w.segment(start, start - gup * ray) {
+                let hit_z = sdot(gup, at, b"zyx");
+                if n.vd(gup) > 0.72 && hit_z - g_z <= max_step {
+                    peak_z = peak_z.max(hit_z + 0.03 * sc);
+                }
             }
         }
         let rise = peak_z - g_z;
         if rise > 0.04 * sc && ahead > 0.04 * sc {
             let arc = (left_frac / 0.6).clamp(0.0, 1.0);
-            let need = sdot(up, g, b"zyx") + rise + (0.06 * sc) * arc;
+            let need = sdot(up, g, b"zyx") + rise + (0.05 * sc) * arc;
             if need > h {
-                h = need.min(sdot(up, g, b"zyx") + 0.35 * sc);
+                h = need.min(sdot(up, g, b"zyx") + max_step);
             }
         }
     }
