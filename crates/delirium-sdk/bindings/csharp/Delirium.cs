@@ -149,6 +149,9 @@ namespace Delirium
         /// <summary>Continuously blends masked joints toward the last `nm_agent_set_incoming_transforms` pose after behaviours on every substep (e.g. mask `"ub"` to muscle upper body back into animation stance while `bodyBalance` keeps balancing legs). `weight &lt;= 0` turns it off; `stiffness &gt; 0` blends joint stiffness toward that target (`0` keeps behaviour stiffness).</summary>
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int nm_agent_set_active_pose(IntPtr a, [MarshalAs(UnmanagedType.LPUTF8Str)] string mask, float weight, float stiffness);
+        /// <summary>Sets independent per-joint animation-target blend weights (`count` floats up to 20, each 0..1) toward the last `nm_agent_set_incoming_transforms` pose (enables partial-body / hit-localized hybrid animation-physics blending). `weights == null` or `count &lt;= 0` turns it off; `stiffness &gt; 0` blends joint stiffness toward that target.</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_joint_pose_weights(IntPtr a, float[] weights, int count, float stiffness);
         /// <summary>RMS joint-angle error (radians) between the agent's current pose and `incoming` on `mask` (null: full body). Returns `&lt; 0` on invalid agent.</summary>
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern float nm_agent_pose_error(IntPtr a, [MarshalAs(UnmanagedType.LPUTF8Str)] string mask);

@@ -884,6 +884,22 @@ pub unsafe extern "C" fn nm_agent_set_active_pose(a: *mut NmAgent, mask: *const 
     0
 }
 
+/// Sets independent per-joint animation-target blend weights (`count` floats up to 20, each 0..1) toward the last
+/// `nm_agent_set_incoming_transforms` pose (enables partial-body / hit-localized hybrid animation-physics blending).
+/// `weights == null` or `count <= 0` turns it off; `stiffness > 0` blends joint stiffness toward that target.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_joint_pose_weights(a: *mut NmAgent, weights: *const f32, count: i32, stiffness: f32) -> i32 {
+    let a = agent!(a);
+    if weights.is_null() || count <= 0 {
+        a.agent.set_joint_pose_weights(&[], 0.0);
+        return 0;
+    }
+    let n = (count as usize).min(20);
+    let slice = unsafe { std::slice::from_raw_parts(weights, n) };
+    a.agent.set_joint_pose_weights(slice, stiffness);
+    0
+}
+
 /// RMS joint-angle error (radians) between the agent's current pose and `incoming` on `mask` (null: full body).
 /// Returns `< 0` on invalid agent.
 #[unsafe(no_mangle)]
@@ -1618,11 +1634,21 @@ mod tests {
             assert!(acc.iter().all(|x| x.is_finite()));
             assert!(acc[14 * 3 + 2] < -1.0, "expected negative damping accel on spinning limb, got {}", acc[14 * 3 + 2]);
 
-            // Verify LEAD mode steps cleanly with damping + passive damping + low restitution
+            // Verify LEAD mode steps cleanly with damping + passive damping + low restitution + per-joint hybrid pose weights
             assert_eq!(nm_agent_set_mode(a, NM_MODE_LEAD), 0);
+            let mut inc = [0.0f32; 21 * 7];
+            assert_eq!(nm_agent_get_part_transforms(a, inc.as_mut_ptr(), 21), 21);
+            assert_eq!(nm_agent_set_incoming_transforms(a, inc.as_ptr(), 21), 0);
+            let mut jw = [0.0f32; 20];
+            for j in 6..20 { jw[j] = 0.65; }
+            for j in 12..16 { jw[j] = 0.15; } // hit left arm softer than right arm
+            assert_eq!(nm_agent_set_joint_pose_weights(a, jw.as_ptr(), 20, 11.5), 0);
             for _ in 0..10 {
                 assert_eq!(nm_agent_step(a, w, 1.0 / 60.0), 0);
             }
+            let err = nm_agent_pose_error(a, std::ptr::null());
+            assert!(err.is_finite() && err >= 0.0);
+            assert_eq!(nm_agent_set_joint_pose_weights(a, std::ptr::null(), 0, 0.0), 0);
             let mut out = [0.0f32; 21 * 7];
             assert_eq!(nm_agent_get_part_transforms(a, out.as_mut_ptr(), 21), 21);
             assert!(out.iter().all(|x| x.is_finite()));

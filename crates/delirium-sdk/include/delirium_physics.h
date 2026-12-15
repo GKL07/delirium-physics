@@ -107,6 +107,8 @@ NM_API int32_t nm_agent_set_part_states(NmAgent* a, const float* states, int32_t
 NM_API int32_t nm_agent_set_incoming_transforms(NmAgent* a, const float* transforms, int32_t parts);
 /* Continuously blends masked joints toward the last `nm_agent_set_incoming_transforms` pose after behaviours on every substep (e.g. mask `"ub"` to muscle upper body back into animation stance while `bodyBalance` keeps balancing legs). `weight <= 0` turns it off; `stiffness > 0` blends joint stiffness toward that target (`0` keeps behaviour stiffness). */
 NM_API int32_t nm_agent_set_active_pose(NmAgent* a, const char* mask, float weight, float stiffness);
+/* Sets independent per-joint animation-target blend weights (`count` floats up to 20, each 0..1) toward the last `nm_agent_set_incoming_transforms` pose (enables partial-body / hit-localized hybrid animation-physics blending). `weights == null` or `count <= 0` turns it off; `stiffness > 0` blends joint stiffness toward that target. */
+NM_API int32_t nm_agent_set_joint_pose_weights(NmAgent* a, const float* weights, int32_t count, float stiffness);
 /* RMS joint-angle error (radians) between the agent's current pose and `incoming` on `mask` (null: full body). Returns `< 0` on invalid agent. */
 NM_API float nm_agent_pose_error(const NmAgent* a, const char* mask);
 /* The pose the agent's muscles and balance hold (its "zero pose"), from every part's world transform (7 floats each: position, quaternion xyzw). By default it is the build's own pose; a host game sets its animation's pose here, once or every frame, so the body keeps that posture instead of the build's. */

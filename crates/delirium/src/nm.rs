@@ -367,8 +367,8 @@ pub struct Agent {
     pub strength: f32,
     pub damping: f32,
     pub most: f32,
-    /// Continuous activePose blending toward `incoming` on masked joints: (joint bitmask, weight 0..1, target stiffness)
-    pub(crate) pose_blend: Option<(u32, f32, f32)>,
+    /// Continuous activePose blending toward `incoming` with per-joint weights (20 joints, 0..1) and target stiffness
+    pub(crate) pose_blend: Option<([f32; 20], f32)>,
 }
 
 pub(crate) const LEG_PAIRS: [(usize, usize); 7] = [(1, 4), (1, 5), (2, 4), (2, 5), (2, 6), (3, 5), (3, 6)];
@@ -503,22 +503,45 @@ impl Agent {
             self.pose_blend = None;
             return;
         }
-        let mut bits = 0u32;
+        let w = weight.clamp(0.0, 1.0);
+        let mut weights = [0.0f32; 20];
+        let mut any = false;
         if let Some(ms) = mask {
             for j in crate::nmrs::Character::mask(ms) {
-                if j < 32 {
-                    bits |= 1u32 << j;
+                if j < 20 {
+                    weights[j] = w;
+                    any = true;
                 }
             }
         } else {
-            bits = (1u32 << 20) - 1;
+            weights.fill(w);
+            any = true;
         }
-        if bits == 0 {
+        if !any {
             self.pose_blend = None;
             return;
         }
         let s = if stiffness.is_finite() && stiffness > 0.0 { stiffness.clamp(1.0, 20.0) } else { 0.0 };
-        self.pose_blend = Some((bits, weight.clamp(0.0, 1.0), s));
+        self.pose_blend = Some((weights, s));
+    }
+
+    /// Sets independent per-joint animation-target blend weights (20 joints, each 0..1) toward `self.incoming`.
+    /// All-zero or empty disables blending; `stiffness > 0` blends joint stiffness toward that target.
+    pub fn set_joint_pose_weights(&mut self, weights: &[f32], stiffness: f32) {
+        let mut out = [0.0f32; 20];
+        let mut any = false;
+        for (dst, &src) in out.iter_mut().zip(weights.iter()) {
+            if src.is_finite() && src > 0.0 {
+                *dst = src.clamp(0.0, 1.0);
+                any = true;
+            }
+        }
+        if !any {
+            self.pose_blend = None;
+            return;
+        }
+        let s = if stiffness.is_finite() && stiffness > 0.0 { stiffness.clamp(1.0, 20.0) } else { 0.0 };
+        self.pose_blend = Some((out, s));
     }
 
     /// RMS joint-angle error (radians) between the agent's current pose and `self.incoming` on `mask`.
@@ -1835,12 +1858,13 @@ impl Agent {
                 (d.p.taper, d.acc, d.knee_scale) = (false, acc, knee);
             }
         }
-        if let Some((bits, w, stiff)) = self.pose_blend.filter(|(_, w, _)| *w > 0.0) {
+        if let Some((weights, stiff)) = self.pose_blend {
             if !self.incoming.is_empty() {
                 if let Some(ch) = self.ch.as_mut() {
                     let rows = crate::nmrs::incoming_rows(self.doll.nm, &self.incoming);
-                    for j in 0..ch.eff.len().min(32) {
-                        if (bits & (1u32 << j)) == 0 {
+                    for j in 0..ch.eff.len().min(20) {
+                        let w = weights[j];
+                        if !(w > 0.0) {
                             continue;
                         }
                         let tgt = ch.incoming_angle(j, &rows);
