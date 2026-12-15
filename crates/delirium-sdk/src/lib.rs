@@ -1328,6 +1328,35 @@ pub unsafe extern "C" fn nm_agent_get_strength(a: *const NmAgent) -> f32 {
     unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.strength)
 }
 
+/// Sets per-joint muscle strength multipliers (`count` floats up to 20, each in [0.05, 3.0]; `strengths == null` or `count <= 0` resets all joints to 1.0) for localized limb fatigue/trauma.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_joint_strengths(a: *mut NmAgent, strengths: *const f32, count: i32) -> i32 {
+    let a = agent!(a);
+    if strengths.is_null() || count <= 0 {
+        a.agent.joint_strength = [1.0; 20];
+        return 0;
+    }
+    let n = (count as usize).min(20);
+    let slice = unsafe { std::slice::from_raw_parts(strengths, n) };
+    for (dst, &src) in a.agent.joint_strength.iter_mut().zip(slice.iter()) {
+        if src.is_finite() {
+            *dst = src.clamp(0.05, 3.0);
+        }
+    }
+    0
+}
+
+/// Sets one joint's muscle strength multiplier (`joint` in 0..20, `strength` in [0.05, 3.0]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_agent_set_joint_strength(a: *mut NmAgent, joint: i32, strength: f32) -> i32 {
+    let a = agent!(a);
+    if !(0..20).contains(&joint) || !strength.is_finite() {
+        return fail(NM_E_ARG, "joint must be in 0..20 and strength finite");
+    }
+    a.agent.joint_strength[joint as usize] = strength.clamp(0.05, 3.0);
+    0
+}
+
 /// Scales every muscle's damping on this agent (1 = default; >1 reduces springy overshoot/wobble for heavier human feel).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nm_agent_set_damping(a: *mut NmAgent, damping: f32) -> i32 {
@@ -1643,9 +1672,16 @@ mod tests {
             for j in 6..20 { jw[j] = 0.65; }
             for j in 12..16 { jw[j] = 0.15; } // hit left arm softer than right arm
             assert_eq!(nm_agent_set_joint_pose_weights(a, jw.as_ptr(), 20, 11.5), 0);
+            // Verify per-joint limb strength/fatigue API
+            assert_eq!(nm_agent_set_joint_strength(a, -1, 0.5), NM_E_ARG);
+            assert_eq!(nm_agent_set_joint_strength(a, 1, 0.35), 0); // weakened left knee
+            let mut js = [1.0f32; 20];
+            js[0] = 0.4; js[1] = 0.25; js[2] = 0.4;
+            assert_eq!(nm_agent_set_joint_strengths(a, js.as_ptr(), 20), 0);
             for _ in 0..10 {
                 assert_eq!(nm_agent_step(a, w, 1.0 / 60.0), 0);
             }
+            assert_eq!(nm_agent_set_joint_strengths(a, std::ptr::null(), 0), 0);
             let err = nm_agent_pose_error(a, std::ptr::null());
             assert!(err.is_finite() && err >= 0.0);
             assert_eq!(nm_agent_set_joint_pose_weights(a, std::ptr::null(), 0, 0.0), 0);

@@ -367,6 +367,8 @@ pub struct Agent {
     pub strength: f32,
     pub damping: f32,
     pub most: f32,
+    /// Per-joint muscle strength multipliers (20 joints, default 1.0; <1 for wounded/fatigued limbs)
+    pub joint_strength: [f32; 20],
     /// Continuous activePose blending toward `incoming` with per-joint weights (20 joints, 0..1) and target stiffness
     pub(crate) pose_blend: Option<([f32; 20], f32)>,
 }
@@ -399,7 +401,7 @@ fn snap_ch<'a>(slot: &'a mut Option<crate::nmrs::Character>, ch: &crate::nmrs::C
 
 impl Agent {
     pub fn limp_rage(&self) -> Vec<crate::ragdoll::Rigid> {
-        let mut rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(1.0 / 60.0, self.strength, self.most, self.damping));
+        let mut rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(1.0 / 60.0, self.strength, self.most, self.damping, &self.joint_strength));
         rigid.iter_mut().for_each(|r| (r.max, r.gain) = ([0.0; 2], [0.0; 2]));
         rigid
     }
@@ -425,6 +427,7 @@ impl Agent {
                 stiffness: (10.0, 1.0), relax: None, config: ConfigureBalance::default(), feedback: vec![], balance: None, lean: None,
                 shot: None, nm_shot: None, nm_hit: None, nm_hit_next: vec![], nm_relax: None, nm_head: Default::default(), nm_cf: None, nm_cf_msg: None, nm_twist: Default::default(), hands_back: false, nm_fl: Default::default(), nm_fl_msg: None, nm_bw: None, nm_bw_msg: None, extras: Default::default(), nm_aw: Default::default(), nm_aw_msg: None, nm_pd: Default::default(), nm_pd_msg: None, nm_bf: Default::default(), nm_bf_msg: None, incoming: vec![], incoming_prev: vec![], incoming_state: 0, incoming_v_ref: Vec3::ZERO, nm_ru: Default::default(), nm_ru_msg: None, nm_rds: Default::default(), nm_rds_msg: None, rds_on: false, bb_on: false, nm_pa: Default::default(), nm_pa_msg: None, nm_gr: Default::default(), obstacles: vec![], nm_gr_msg: None, nm_br: Default::default(), nm_br_msg: None, nm_br_started: None, nm_hf: Default::default(), nm_hf_msg: None, nm_fow: Default::default(), nm_fow_msg: None, catch_fall: None, flinch: None, writhe: None, windmill: None, pedal: None, roll_up: None,
                 brace: None, head_look: vec![], shot_look: false, eff_override: vec![], nm_dt: None, held: None, held_eff: vec![], nm_shot_started: None, fallen: false, task_look: None, lean_bias: -0.22, assist: None, hip_yaw: crate::nmdbm::CHAR_YAW, legs: (crate::nmdbm::CHAR_LEGS.0, crate::nmdbm::CHAR_LEGS.1 * build.parts[0].grown), strength: 1.0, damping: 1.0, most: build.parts.first().filter(|p| p.heft != 1.0 || p.grown != 1.0).map_or(1.0, |p| p.heft * p.size.powi(3) * p.grown),
+                joint_strength: [1.0; 20],
                 ch: crate::nmrs::ASSET[build.nm].get().and_then(|a| crate::nmrs::joints(build, a)).map(|j| {
                     let mut c = crate::nmrs::Character::new(j, &frames);
                     c.mode = if build.nm == crate::nmrs::MARGE { 2 } else { 1 };
@@ -1103,7 +1106,7 @@ impl Agent {
     }
 
     pub fn joints(&self, build: &Build) -> Vec<Option<crate::ragdoll::JointInfo>> {
-        let rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(1.0 / 60.0, self.strength, self.most, self.damping));
+        let rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(1.0 / 60.0, self.strength, self.most, self.damping, &self.joint_strength));
         (0..build.parts.len()).map(|k| crate::ragdoll::joint_info(build, k, rigid.get(k))).collect()
     }
 
@@ -1399,7 +1402,7 @@ impl Agent {
         if let Some(ch) = self.ch.as_mut().filter(|ch| eff_words(ch) != self.held_eff) {
             held.muscles = ch.muscles(Muscle { target: self.zero[pelvis], stiffness: 0.0, damping: 0.0 });
             held.muscles[pelvis].stiffness = 0.0;
-            held.rigid = ch.rigid(dt, self.strength, self.most, self.damping);
+            held.rigid = ch.rigid(dt, self.strength, self.most, self.damping, &self.joint_strength);
         }
         Some(held)
     }
@@ -1906,7 +1909,7 @@ impl Agent {
                 _ => self.zero[i],
             }
         };
-        let rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(dt, self.strength, self.most, self.damping));
+        let rigid = self.ch.as_ref().map_or(vec![], |ch| ch.rigid(dt, self.strength, self.most, self.damping, &self.joint_strength));
         let (mut torque, mut force, mut push) = (vec![], vec![], vec![]);
         if let Some(ch) = self.ch.as_mut() {
             let mut yaw = ch.foot_yaw;

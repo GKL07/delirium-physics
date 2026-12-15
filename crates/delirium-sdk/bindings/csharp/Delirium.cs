@@ -239,6 +239,12 @@ namespace Delirium
         public static extern int nm_agent_set_strength(IntPtr a, float strength);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern float nm_agent_get_strength(IntPtr a);
+        /// <summary>Sets per-joint muscle strength multipliers (`count` floats up to 20, each in [0.05, 3.0]; `strengths == null` or `count &lt;= 0` resets all joints to 1.0) for localized limb fatigue/trauma.</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_joint_strengths(IntPtr a, float[] strengths, int count);
+        /// <summary>Sets one joint's muscle strength multiplier (`joint` in 0..20, `strength` in [0.05, 3.0]).</summary>
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int nm_agent_set_joint_strength(IntPtr a, int joint, float strength);
         /// <summary>Scales every muscle's damping on this agent (1 = default; &gt;1 reduces springy overshoot/wobble for heavier human feel).</summary>
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int nm_agent_set_damping(IntPtr a, float damping);

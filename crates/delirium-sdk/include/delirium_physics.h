@@ -156,6 +156,10 @@ NM_API int32_t nm_msg_send_text(NmAgent* a, const NmWorld* w, const char* line);
 /* Scales every muscle's strength on this agent (1 = default; >1 for heavy/armored/boss NPCs, <1 for weak ones). */
 NM_API int32_t nm_agent_set_strength(NmAgent* a, float strength);
 NM_API float nm_agent_get_strength(const NmAgent* a);
+/* Sets per-joint muscle strength multipliers (`count` floats up to 20, each in [0.05, 3.0]; `strengths == null` or `count <= 0` resets all joints to 1.0) for localized limb fatigue/trauma. */
+NM_API int32_t nm_agent_set_joint_strengths(NmAgent* a, const float* strengths, int32_t count);
+/* Sets one joint's muscle strength multiplier (`joint` in 0..20, `strength` in [0.05, 3.0]). */
+NM_API int32_t nm_agent_set_joint_strength(NmAgent* a, int32_t joint, float strength);
 /* Scales every muscle's damping on this agent (1 = default; >1 reduces springy overshoot/wobble for heavier human feel). */
 NM_API int32_t nm_agent_set_damping(NmAgent* a, float damping);
 NM_API float nm_agent_get_damping(const NmAgent* a);
