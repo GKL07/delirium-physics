@@ -698,7 +698,11 @@ impl Character {
         for (i, (j, e)) in self.joints.iter().zip(&self.eff).enumerate() {
             let well = 1.0 - e.injury;
             let eff_k = k * joint_k.get(i).copied().unwrap_or(1.0);
-            let (strength, damping) = (e.strength * well * eff_k, (e.damping * well * eff_k * damp_scale).max(MIN_DAMPING * damp_scale));
+            // RDR2-style weighted fatigue: when muscles weaken (fatigue, trauma, balance yield, dying),
+            // active driving strength and max torque drop by eff_k while damping stays higher (sqrt floor 0.55)
+            // so exhausted/dying limbs collapse heavily instead of turning into floppy jittery noodles.
+            let damp_k = eff_k.max(0.0).sqrt().max(0.55);
+            let (strength, damping) = (e.strength * well * eff_k, (e.damping * well * damp_k * damp_scale).max(MIN_DAMPING * damp_scale));
             let x = damping.fma(8.0, strength) * e.muscle_stiffness * dt * 0.5;
             let blend = (6.0 * dt).max(x / (x + 1.0)).clamp(0.0, max_blend);
             let target = if j.three { targets(j, e) } else { [e.desired[0], 0.0, 0.0] };
