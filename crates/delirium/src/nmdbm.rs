@@ -557,20 +557,37 @@ fn foot_placement_on(p: &Params, s: &Snap, f: &mut Feet, world: Option<&Collisio
     if let Some(w) = world.filter(|_| p.contact[i]) {
         // Measure terrain rise strictly along true world vertical `p.gup` (not lean-tilted `p.up`),
         // so leanInDirection on a flat floor never looks like a slope (strict bit-identical flat parity).
-        // Only lift for real walkable stairs/ramps (normal.z > 0.72 and rise <= 0.24 m) so stumbling
-        // NPCs trip over crates/boxes/stalls instead of vaulting 0.35 m up onto them.
+        // Only lift for real wide walkable stairs/ramps (normal.z > 0.75, rise <= 0.18 m, and continuous
+        // walkable surface 0.22 m further along the step) so stumbling NPCs never climb lamp posts,
+        // torches, fence posts, barrels, or narrow chest edges.
         let gup = p.gup;
         let g_z = sdot(gup, g, b"zyx");
-        let top_z = g_z.max(sdot(gup, fp, b"zyx")) + 0.30 * sc;
-        let ray = 0.75 * sc;
-        let max_step = 0.24 * sc;
+        let top_z = g_z.max(sdot(gup, fp, b"zyx")) + 0.26 * sc;
+        let ray = 0.70 * sc;
+        let max_step = 0.18 * sc;
+        let step_dir = shz(t1 - fp, gup, b"zyx");
+        let step_u = {
+            let l2 = step_dir.length_squared();
+            if l2 > 1e-6 { step_dir * (1.0 / l2.sqrt()) } else { Vec3::ZERO }
+        };
         let mut peak_z = g_z;
         for pt in [(fp + t1) * 0.5, t1] {
             let start = sat(pt, gup, top_z, b"zyx");
             if let Some((at, n)) = w.segment(start, start - gup * ray) {
                 let hit_z = sdot(gup, at, b"zyx");
-                if n.vd(gup) > 0.72 && hit_z - g_z <= max_step {
-                    peak_z = peak_z.max(hit_z + 0.03 * sc);
+                if n.vd(gup) > 0.75 && hit_z - g_z > 0.04 * sc && hit_z - g_z <= max_step && step_u != Vec3::ZERO {
+                    // Reject narrow pedestals (lamp posts, torches, fence posts) by verifying walkable continuity ahead.
+                    // Stairs can step up again (+0.22 m) 0.22 m ahead, whereas narrow posts drop back down or hit a vertical shaft.
+                    let cont_pt = pt + step_u * (0.22 * sc);
+                    let cont_start = sat(cont_pt, gup, hit_z + 0.28 * sc, b"zyx");
+                    let wide_enough = w.segment(cont_start, cont_start - gup * (0.50 * sc))
+                        .is_some_and(|(cat, cn)| {
+                            let dz = sdot(gup, cat, b"zyx") - hit_z;
+                            cn.vd(gup) > 0.72 && dz >= -0.08 * sc && dz <= 0.22 * sc
+                        });
+                    if wide_enough {
+                        peak_z = peak_z.max(hit_z + 0.03 * sc);
+                    }
                 }
             }
         }
