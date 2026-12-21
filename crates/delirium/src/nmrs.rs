@@ -699,9 +699,9 @@ impl Character {
             let well = 1.0 - e.injury;
             let eff_k = k * joint_k.get(i).copied().unwrap_or(1.0);
             // RDR2-style weighted fatigue: when muscles weaken (fatigue, trauma, balance yield, dying),
-            // active driving strength and max torque drop by eff_k while damping stays higher (sqrt floor 0.55)
-            // so exhausted/dying limbs collapse heavily instead of turning into floppy jittery noodles.
-            let damp_k = eff_k.max(0.0).sqrt().max(0.55);
+            // active driving strength and max torque drop by eff_k while damping eases down with sqrt (floor 0.35)
+            // so exhausted/dying limbs collapse naturally under gravity without turning into jittery noodles or molasses.
+            let damp_k = eff_k.max(0.0).sqrt().max(0.35);
             let (strength, damping) = (e.strength * well * eff_k, (e.damping * well * damp_k * damp_scale).max(MIN_DAMPING * damp_scale));
             let x = damping.fma(8.0, strength) * e.muscle_stiffness * dt * 0.5;
             let blend = (6.0 * dt).max(x / (x + 1.0)).clamp(0.0, max_blend);
